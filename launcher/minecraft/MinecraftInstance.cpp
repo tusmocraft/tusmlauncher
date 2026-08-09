@@ -36,6 +36,8 @@
  */
 
 #include "MinecraftInstance.h"
+#include <algorithm>
+
 #include "Application.h"
 #include "BuildConfig.h"
 #include "Json.h"
@@ -1135,6 +1137,15 @@ QList<LaunchStep::Ptr> MinecraftInstance::createUpdateTask()
     };
 }
 
+bool MinecraftInstance::hasMissingLibraries() const
+{
+    const auto profile = getPackProfile()->getProfile();
+    QStringList libraryFiles;
+    profile->getLibraryFiles(runtimeContext(), libraryFiles, libraryFiles, getLocalLibraryPath(), binRoot(), false);
+
+    return std::any_of(libraryFiles.cbegin(), libraryFiles.cend(), [](const auto& path) { return !QFileInfo::exists(path); });
+}
+
 LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, MinecraftTarget::Ptr targetToJoin)
 {
     updateRuntimeContext();
@@ -1201,6 +1212,14 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
             process->appendStep(makeShared<TaskStepWrapper>(pptr, t));
         }
     } else {
+        if (hasMissingLibraries()) {
+            auto downloadTask = makeShared<SequentialTask>();
+            downloadTask->addTask(makeShared<MinecraftLoadAndCheck>(this, Net::Mode::Online));
+            for (auto t : createUpdateTask()) {
+                downloadTask->addTask(t);
+            }
+            process->appendStep(makeShared<TaskStepWrapper>(pptr, downloadTask));
+        }
         process->appendStep(makeShared<EnsureOfflineLibraries>(pptr, this));
     }
 
